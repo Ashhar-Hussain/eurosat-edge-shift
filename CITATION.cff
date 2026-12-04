@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "Does 8-bit compression hurt new regions most? Sentinel-2 land cover across Europe (EuroSAT)"
+authors:
+  - family-names: Hussain
+    given-names: Ashhar
+    orcid: "https://orcid.org/0009-0009-1568-9852"
+    affiliation: "University of Kotli, Azad Jammu and Kashmir"
+date-released: 2026-12-05
+url: "https://github.com/Ashhar-Hussain/eurosat-edge-shift"
+repository-code: "https://github.com/Ashhar-Hussain/eurosat-edge-shift"
+license: MIT
+type: software
