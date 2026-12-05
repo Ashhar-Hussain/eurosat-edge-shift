@@ -9,13 +9,15 @@ from torch.ao.quantization import QConfig, QuantStub, DeQuantStub, MinMaxObserve
 
 DIAG = {'clip_sd': CLIP, 'image_size': SIZE, 'epochs': EPOCHS, 'variants': {}}
 bands = BANDS['all13']; stats13 = band_stats(bands)
-Xtr13 = Xt[train][:, bands]
-tests13 = {k: (Xt[mk][:, bands], y[mk]) for k, mk in SETS.items() if mk.any()}
+pick = take if 'take' in globals() else (lambda mask, b: Xt[mask][:, b])   # newer notebooks hold one copy
+Xtr13 = pick(train, bands)
+tests13 = {k: (pick(mk, bands), y[mk]) for k, mk in SETS.items() if mk.any()}
+on_gpu = {'device': DEV} if 'cpu_ms' in globals() else {}                    # float models may run on the GPU
 t0 = time.time()
 m13 = train_model(Xtr13, y[train], stats13, 0, EPOCHS)
 print('trained in', round(time.time() - t0), 's')
 cal13 = Xtr13[torch.randperm(len(Xtr13), generator=torch.Generator().manual_seed(0))[:24 * 64]]
-fp = {k: predict(m13, Xs, stats13)[0] for k, (Xs, ys) in tests13.items()}
+fp = {k: predict(m13, Xs, stats13, **on_gpu)[0] for k, (Xs, ys) in tests13.items()}
 
 def calibrate_convert(q, n_batches=24):
     torch.ao.quantization.prepare(q, inplace=True)
@@ -57,10 +59,10 @@ class InputOnly(nn.Module):
         q = torch.clamp(torch.round(x / self.s) + self.z, self.lo, self.hi)
         return self.m((q - self.z) * self.s)
 
-def evaluate(name, model):
+def evaluate(name, model, opts={}):
     t = time.time(); row = {}
     for k, (Xs, ys) in tests13.items():
-        pb = predict(model, Xs, stats13)[0]
+        pb = predict(model, Xs, stats13, **opts)[0]
         r = compare(ys, fp[k], pb)
         row[k] = {'fp32_acc': round(r['fp32_acc'], 4), 'int8_acc': round(r['int8_acc'], 4), 'flip_rate': round(r['flip_rate'], 4)}
     DIAG['variants'][name] = row
@@ -71,7 +73,7 @@ q0 = full_int8(default_q); evaluate('default x86 (as in the study)', q0)
 in_scale, in_zp = q0.quant.scale.item(), q0.quant.zero_point.item()
 DIAG['input_scale'] = in_scale; DIAG['input_zero_point'] = in_zp
 print('input quantization range:', round((0 - in_zp) * in_scale, 2), 'to', round((127 - in_zp) * in_scale, 2))
-evaluate('float model, only the input in 8 bits', InputOnly(m13, in_scale, in_zp, 0, 127).eval())
+evaluate('float model, only the input in 8 bits', InputOnly(m13, in_scale, in_zp, 0, 127).eval(), on_gpu)
 evaluate('first conv in float, rest INT8', float_first(default_q))
 evaluate('min-max activation ranges', full_int8(QConfig(activation=MinMaxObserver.with_args(reduce_range=True), weight=default_per_channel_weight_observer)))
 evaluate('default, 4x more calibration', full_int8(default_q, n_batches=96))
