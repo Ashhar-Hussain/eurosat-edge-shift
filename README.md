@@ -4,7 +4,7 @@
 
 Land-cover classifiers for satellite images may have to run on small devices, on board a satellite or in the field, and the landscape changes from region to region. This study asks whether post-training 8-bit quantization, usually close to free on familiar data, costs more in regions the model never saw.
 
-**Short answer from the first full run:** the region was not the main problem. Post-training INT8 cost about **12 accuracy points even on held-out patches from the training region**, for the 13-band model and the visible-band model alike. The loss sits in a few smooth, low-contrast classes. Herbaceous vegetation fell from 99% to 39% recall at home (13 bands), and pasture and sea or lake lost 40 to 50 points (visible bands). Other classes barely moved.
+**Short answer from the first full run:** the region was not the main problem. Post-training INT8 cost about **12 accuracy points even on held-out patches from the training region**, for the 13-band model and the visible-band model alike. The loss sits in a few smooth, low-contrast classes. Herbaceous vegetation fell from 99% to 39% recall at home (13 bands), and pasture and sea or lake lost 40 to 50 points (visible bands). Other classes barely moved. A one-seed CPU check of **quantization-aware training** brings the loss down to 1 to 3 points in every region (see [Fixes tried](#fixes-tried)).
 
 ![INT8 accuracy loss by region and per-class recall](assets/int8_loss.png)
 
@@ -41,11 +41,26 @@ What the numbers say:
 ## Fixes tried
 
 - **Clipping the inputs.** In a first attempt, the inputs were standardised per band but not clipped, and the 13-band INT8 model flipped about a quarter of its predictions even at home. That run was stopped, and its outputs were not kept. The cause: a few extreme pixels stretch the single 8-bit input range, from bright surfaces and from the cirrus band B10, whose spread is tiny. In the training patches the largest standardised value reached 69 standard deviations, and 0.9% of B10 pixels lay beyond 4. A CPU check on a subset (64 x 64, 2 epochs; [`scripts/clip_check_cpu.py`](scripts/clip_check_cpu.py), [`results/clip_check_cpu.json`](results/clip_check_cpu.json)) cut home flips from 7.8% to 1.7% with clipping at ±4. All runs above use the clip. At full size and 10 epochs the clip was not enough on its own.
-- **Next run (notebook updated).** The notebook now also runs **quantization-aware training**: 3 epochs of fine-tuning with fake-quantized weights and activations, then INT8. This is the standard remedy when post-training quantization erases small differences. A diagnostic ([`scripts/diagnose_int8.py`](scripts/diagnose_int8.py)) splits the loss into input rounding, the first layer, calibration size and observer choice. Its results and the QAT results will be added here.
+- **Quantization-aware training: a CPU check (one seed, 13 bands).** The notebook's QAT recipe (3 epochs of fine-tuning with fake-quantized weights and activations, then INT8; each batch of 128 run in two halves to fit in 8 GB of RAM) was run on a CPU with seed 0 ([`scripts/qat_cpu_check.py`](scripts/qat_cpu_check.py), [`results/qat_cpu_check_13b_seed0.json`](results/qat_cpu_check_13b_seed0.json)). Post-training INT8 in this run lost 13.5, 6.8 and 15.1 points, close to the three-seed GPU means above. QAT cut the losses to 1.5, 2.9 and 0.9 points:
+
+| Region | Patches | FP32 | INT8 after training (PTQ) | INT8 trained for it (QAT) | Predictions changed, PTQ | Predictions changed, QAT | Expected from confidence, QAT |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Home (West, held out) | 2,429 | 99.3% | 85.9% (-13.5) | 97.9% (-1.5) | 13.8% | 1.9% | 1.9% |
+| Central Europe | 5,400 | 97.9% | 91.1% (-6.8) | 95.0% (-2.9) | 8.3% | 4.0% | 2.8% |
+| Eastern Europe | 5,400 | 96.6% | 81.6% (-15.1) | 95.7% (-0.9) | 17.5% | 3.2% | 3.2% |
+
+![PTQ against QAT: accuracy change by region, and recall per class at home](assets/ptq_vs_qat_cpu.png)
+
+  What the check shows:
+  1. **The class collapse came from the quantization recipe, not from the data.** With QAT, herbaceous vegetation recovers from 32% to 97% recall at home and pasture from 64% to 99%. One class moves the other way: permanent crop falls from 99% to 90%.
+  2. **With the class problem gone, a regional effect shows.** Central Europe changes 4.0% of its predictions, more than the 2.8% its confidence would predict; Eastern Europe changes 3.2%, as its confidence predicts. One seed cannot settle this; the notebook's full run (three seeds, both band sets) will.
+  3. **QAT keeps the gains.** INT8 is still 3.5 times smaller (2.64 against 9.18 MB) and about 3 times faster on this CPU (1.2 against 3.7 ms per patch at home).
+
+- **Still to run:** the notebook's full QAT run (three seeds, 13 and visible bands) and the diagnostic ([`scripts/diagnose_int8.py`](scripts/diagnose_int8.py)) that splits the post-training loss into input rounding, the first layer, calibration size and observer choice.
 
 ## Limitations
 
-- One architecture (MobileNetV2) and one quantization recipe so far. A different backbone or per-channel activation scaling may behave differently.
+- One architecture (MobileNetV2). Post-training INT8 has three seeds per band set; quantization-aware training has one seed (13 bands) so far. A different backbone or per-channel activation scaling may behave differently.
 - EuroSAT patches are small and centred on one class each, so the setting is simpler than mapping whole scenes.
 - The spatial split follows longitude only; climate and land-use change along other directions too.
 
