@@ -1,4 +1,4 @@
-# CPU check of post-training INT8 (PTQ) against quantization-aware training (QAT): 13 bands, seed 0, the
+# CPU check of post-training INT8 (PTQ) against quantization-aware training (QAT): 13 bands, seed 0 (SEEDS=1,2 for more), the
 # notebook's settings (10 epochs at 128 x 128, then 3 QAT epochs with batches of 128, run in two halves with
 # gradient accumulation). Saves a checkpoint every 20 batches and resumes after an interruption; the test sets
 # are memory-mapped from disk, so the whole run fits in about 8 GB of RAM.
@@ -304,7 +304,7 @@ def expected_flip(home_res, res):
 
 EPOCHS = 1 if SMOKE else 10
 QAT_EPOCHS = 1 if SMOKE else 3
-SEEDS = [0]
+SEEDS = [int(x) for x in os.environ.get('SEEDS', '0').split(',')]   # e.g. SEEDS=1,2 for more seeds
 RESULTS = {'summary': SUMMARY, 'epochs': EPOCHS, 'qat_epochs': QAT_EPOCHS, 'seeds': SEEDS, 'image_size': SIZE, 'input_clip_sd': CLIP, 'conf_bins': BINS[:-1] + [1.0], 'runs': []}
 ytr = y[train]
 for variant, bands in [('all13', BANDS['all13'])]:
@@ -350,7 +350,8 @@ for f in glob.glob(f'{WORK}/test_*.npy'):                 # free the disk space 
 RESULTS['finished_utc'] = time.strftime('%Y-%m-%d %H:%M', time.gmtime())
 RESULTS['torch'] = torch.__version__
 RESULTS['device'] = torch.cuda.get_device_name(0) if DEV == 'cuda' else 'cpu'
-with open(f'{WORK}/qat_cpu_results.json', 'w') as f:
+OUT_NAME = 'qat_cpu_results.json' if SEEDS == [0] else f"qat_cpu_results_s{'-'.join(map(str, SEEDS))}.json"
+with open(f'{WORK}/{OUT_NAME}', 'w') as f:
     json.dump(RESULTS, f, indent=1)
 print('===RESULTS_JSON_START===')
 print(json.dumps(RESULTS, separators=(',', ':')))
